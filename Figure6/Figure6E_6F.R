@@ -81,6 +81,26 @@ write_tab(dat %>% group_by(axis_group) %>% summarise(n=n(),events=sum(status),ce
 if(nlevels(droplevels(dat$axis_group))!=2) stop('Median did not generate two groups.')
 # 4. Figure 6E: KM with 95% CI, log-rank P, censor marks, risk table.
 km <- survfit(Surv(time,status)~axis_group,data=dat)
+# Group-specific Kaplan-Meier median overall survival (days), with 95% CI.
+# NA means the median or confidence limit was not reached/estimable.
+km_stats <- as.data.frame(summary(km)$table)
+km_stats$axis_group <- sub('^axis_group=', '', rownames(km_stats))
+km_summary <- dat %>% group_by(axis_group) %>%
+  summarise(n=n(), events=sum(status), censored=sum(status==0), .groups='drop') %>%
+  left_join(data.frame(axis_group=km_stats$axis_group,
+                       median_survival_days=km_stats[['median']],
+                       median_lower_95CI_days=km_stats[['0.95LCL']],
+                       median_upper_95CI_days=km_stats[['0.95UCL']]), by='axis_group') %>%
+  mutate(median_survival_years=median_survival_days/365.25,
+         median_lower_95CI_years=median_lower_95CI_days/365.25,
+         median_upper_95CI_years=median_upper_95CI_days/365.25)
+stopifnot(nrow(km_summary)==2L, sum(km_summary$n)==nrow(dat),
+          sum(km_summary$events)==sum(dat$status))
+write_tab(km_summary,'KM_median_survival_by_group')
+print(km_summary, width=Inf)
+# Dynamic patient counts in the original Low/High legend order.
+group_n <- table(dat$axis_group)
+legend_labels <- sprintf('%s axis score (n = %d)', names(group_n), as.integer(group_n))
 lr <- survdiff(Surv(time,status)~axis_group,data=dat)
 p_lr <- pchisq(lr$chisq,length(lr$n)-1,lower.tail=FALSE)
 fmtp <- function(p) ifelse(p<0.0001,'p < 0.0001',paste0('p = ',formatC(p,digits=3,format='g')))
@@ -88,7 +108,77 @@ write_tab(data.frame(logrank_chisq=lr$chisq,p=p_lr),'KM_logrank')
 if (!requireNamespace('ltc', quietly=TRUE)) stop("Install ltc: install.packages('ltc')")
 # Use the first two discrete trio1 colours for Low and High, respectively.
 km_colours <- as.character(ltc::ltc('trio1', n=2, type='discrete'))
-km_plot <- survminer::ggsurvplot(km,data=dat,palette=km_colours,legend.labs=c('Low axis score','High axis score'),legend='top',legend.title='',risk.table=TRUE,risk.table.height=.25,risk.table.col='strata',risk.table.y.text.col=TRUE,conf.int=TRUE,conf.int.alpha=.12,censor=TRUE,censor.size=2,pval=fmtp(p_lr),xlab='Time (days)',ylab='Overall survival probability',break.time.by=1000,ggtheme=th,tables.theme=survminer::theme_cleantable(),title='E  Overall survival by composite axis score')
+km_plot <- survminer::ggsurvplot(km,data=dat,palette=km_colours,legend.labs=legend_labels,legend='top',legend.title='',risk.table=TRUE,risk.table.title="Number at risk",risk.table.height=.25,surv.median.line='hv',risk.table.col='strata',risk.table.y.text.col=FALSE,conf.int=TRUE,conf.int.alpha=.12,censor=TRUE,censor.size=2,pval=fmtp(p_lr),xlab='Time (days)',ylab='Overall survival probability',break.time.by=1000,ggtheme=th,tables.theme=survminer::theme_cleantable(),title='E  Overall survival by composite axis score')
+# Report exact KM medians and confidence limits in the main panel, not the risk table.
+# NR indicates a median or confidence limit that is not estimable.
+fmt_days <- function(x) {
+  ifelse(is.finite(x), trimws(formatC(x, format='fg', digits=8)), 'NR')
+}
+median_lines <- with(km_summary, sprintf(
+  '%s: %s days (95%% CI %s-%s)',
+  axis_group, fmt_days(median_survival_days),
+  fmt_days(median_lower_95CI_days), fmt_days(median_upper_95CI_days)))
+km_plot$plot <- km_plot$plot +
+  labs(subtitle=paste(c('Median overall survival', median_lines), collapse='\n')) +
+  theme(plot.subtitle=element_text(size=10, lineheight=1.1))
+# Construct the risk table with explicit group identities. Do not relabel
+# survminer's reversed y mapping: this can swap High and Low labels.
+# Retain the same displayed time points; display number at risk only.
+# Cumulative deaths remain in the underlying audit table, not in the figure.
+risk_source <- km_plot$table$data
+stopifnot(all(c('time','strata','n.risk','cum.n.event') %in% names(risk_source)))
+risk_times <- sort(unique(risk_source$time))
+group_order <- levels(dat$axis_group)
+stopifnot(identical(group_order, c('Low','High')),
+          length(risk_times)>0L, all(is.finite(risk_times)))
+risk_df <- bind_rows(lapply(group_order, function(g) {
+  d <- dat[dat$axis_group == g, , drop=FALSE]
+  data.frame(axis_group=g, time=risk_times,
+             n.risk=vapply(risk_times, function(t) sum(d$time >= t), numeric(1)),
+             cum.n.event=vapply(risk_times, function(t) sum(d$status == 1L & d$time <= t), numeric(1)))
+}))
+# Cross-check against the original survminer table by group AND time, never
+# by row position. Abort before export if the values do not agree.
+source_group <- sub(' axis score.*$', '', sub('^axis_group=', '', as.character(risk_source$strata)))
+source_check <- data.frame(axis_group=source_group, time=risk_source$time,
+                           source_risk=risk_source$n.risk,
+                           source_events=risk_source$cum.n.event)
+stopifnot(!anyDuplicated(source_check[c('axis_group','time')]),
+          setequal(unique(source_check$axis_group), group_order),
+          nrow(source_check)==nrow(risk_df))
+risk_check <- left_join(risk_df, source_check, by=c('axis_group','time'))
+stopifnot(!anyNA(risk_check),
+          all(risk_check$n.risk==risk_check$source_risk),
+          all(risk_check$cum.n.event==risk_check$source_events))
+# Low appears above High; named colors are independent of factor order.
+risk_df$axis_group <- factor(risk_df$axis_group, levels=rev(group_order))
+risk_df$label <- sprintf('%d', risk_df$n.risk)
+risk_colours <- setNames(km_colours, group_order)
+# Keep the original table's x-axis scale/coordinate window so its columns
+# align with the main survival plot. Use a fresh theme with plain text labels
+# to avoid merging element_markdown with element_text across ggplot2 versions.
+risk_xlim <- km_plot$table$coordinates$limits$x
+if (is.null(risk_xlim)) risk_xlim <- range(c(0, km$time, risk_times))
+risk_xscale <- km_plot$table$scales$get_scales('x')
+km_plot$table <- ggplot(risk_df, aes(x=time, y=axis_group,
+                                    label=label, colour=axis_group)) +
+  geom_text(size=4.5, show.legend=FALSE) +
+  scale_colour_manual(values=risk_colours, guide='none') +
+  scale_y_discrete(limits=rev(group_order), breaks=rev(group_order),
+                   labels=rev(group_order), drop=FALSE) +
+  coord_cartesian(xlim=risk_xlim, clip='off') +
+  th + survminer::theme_cleantable() +
+  labs(title='Number at risk', x=NULL, y=NULL) +
+  theme(legend.position='none', axis.text.y=element_text(colour='black',
+        margin=margin(r=8)), plot.margin=margin(5.5, 12, 5.5, 5.5))
+if (!is.null(risk_xscale)) {
+  km_plot$table <- km_plot$table + risk_xscale
+} else {
+  km_plot$table <- km_plot$table + scale_x_continuous(breaks=risk_times)
+}
+# Save the verified underlying table for manuscript reproducibility.
+write_tab(risk_df %>% mutate(axis_group=as.character(axis_group)) %>%
+            arrange(match(axis_group, group_order), time), 'KM_risk_table_verified')
 # Export the actual ggplot components as one explicit patchwork object.
 # Avoid relying on the ggsurvplot list's print method on a PDF device.
 km_export <- patchwork::wrap_plots(
