@@ -1477,11 +1477,13 @@ if (nrow(cct3_ligand_receptor_links) > 0) {
   }
 }
 
-# Figure 6B in the supplied PDF has EIGHT visible LR rows (DKK1-KREMEN1
-# is present in panel A but absent from B). Do not alter the analysis universe.
+# Figure 6B has NINE visible LR rows, confirmed from the supplied PDF.
+# DKK1-KREMEN1 is present between IFNG-IFNGR1 and COL4A5-ITGB1.
+# Do not alter the analysis universe.
 if (!exists("p_lr_cct3", inherits = FALSE)) stop("Original 19C plot data unavailable.")
 figure_pairs <- c("HEBP1-FPR3", "PLA2G2A-ITGA4", "PLA2G2A-ITGB1", "C5-C5AR1",
-                  "IFNG-IFNGR2", "IFNG-IFNGR1", "COL4A5-ITGB1", "COL4A5-CD47")
+                  "IFNG-IFNGR2", "IFNG-IFNGR1", "DKK1-KREMEN1",
+                  "COL4A5-ITGB1", "COL4A5-CD47")
 figure_compartments <- c("T_NK", "Myeloid_DC", "B_Plasma")
 # Train the original ggplot2 scale on ALL pairs and ALL four compartments.
 full_build <- ggplot_build(p_lr_cct3)
@@ -1494,34 +1496,43 @@ figure_data <- plot_lr_cct3 %>%
          as.character(cell_compartment) %in% figure_compartments) %>%
   mutate(pair = factor(as.character(pair), levels = rev(figure_pairs)),
          cell_compartment = factor(as.character(cell_compartment), levels = figure_compartments))
-stopifnot(nrow(figure_data) == 24L,
+stopifnot(nrow(figure_data) == 27L,
           !anyDuplicated(figure_data[c("pair", "cell_compartment")]))
-if (any(figure_data$star_label != "")) warning("Computed significance differs from the reference panel; computed stars retained.")
+if (any(figure_data$star_label != "", na.rm = TRUE)) warning("Computed significance differs from the reference panel; computed stars retained.")
 dc_label <- Sys.getenv("FIG6_DC_LABEL", "DC")
 if (dc_label == "DC") warning("DC is a display alias for Myeloid_DC (myeloid, macrophage/monocyte and dendritic states), not DC-only.")
 
 # Same layers, point stroke, transparency and size scale as original 19C.
 # Only display selection and publication layout are changed.
-panel <- p_lr_cct3 %+% figure_data +
+panel <- ggplot(figure_data, aes(x = cell_compartment, y = pair)) +
+  geom_point(aes(size = receptor_pct_percent, fill = mean_predicted_CCT3_effect_on_LR),
+             shape = 21, color = "black", stroke = 0.25, alpha = 0.92) +
+  geom_text(aes(label = star_label), nudge_x = 0.28, size = 2.2,
+            color = "black", lineheight = 0.75, na.rm = TRUE) +
+  scale_size_continuous(name = "Receiver receptor %\nexpressed",
+                        range = c(1.2, 6.5), limits = c(0, 100),
+                        breaks = c(0, 10, 25, 50, 75, 100)) +
+  theme_publication(base_size = 10) +
   scale_fill_gradientn(colors = pal_diverging_blue_yellow,
     limits = original_limits, breaks = seq(-0.01, 0.04, by = 0.01),
     labels = scales::label_number(accuracy = 0.01),
     name = "Predicted CCT3\neffect on LR", na.value = "grey85") +
   scale_x_discrete(labels = c(T_NK = "T_NK", Myeloid_DC = dc_label, B_Plasma = "B_Plasma"),
-                   drop = FALSE, expand = expansion(add = 0.6)) +
+                   drop = FALSE, expand = expansion(add = 0.65)) +
   scale_y_discrete(drop = FALSE, expand = expansion(add = 0.6)) +
   labs(title = expression(paste("Healthy control: scRNA-seq ", italic(CCT3), "-associated LR axes")),
        subtitle = NULL, x = "Receiver compartment", y = "Healthy ligand-receptor pair") +
   guides(fill = guide_colourbar(order = 1, barheight = grid::unit(13, "mm"),
                                barwidth = grid::unit(3, "mm")),
-         size = guide_legend(order = 2, override.aes = list(fill = "black"))) +
+         size = guide_legend(order = 2, override.aes = list(fill = "black", alpha = 1))) +
   theme(plot.title = element_text(size = 11, face = "plain", hjust = 0.5),
         axis.text.x = element_text(size = 10, angle = 0, hjust = 0.5),
         axis.text.y = element_text(size = 10, face = "italic"),
         axis.title = element_text(size = 10), axis.ticks = element_blank(),
         legend.title = element_text(size = 7), legend.text = element_text(size = 7),
         legend.key.height = grid::unit(3.2, "mm"), legend.spacing.y = grid::unit(1, "mm"),
-        plot.margin = margin(6, 6, 6, 6))
+        plot.margin = margin(6, 6, 6, 6),
+        legend.position = "right", plot.title.position = "panel")
 # Verify actual point colours and sizes against the original full 19C build.
 subset_build <- ggplot_build(panel)
 stopifnot(identical(as.character(subset_build$data[[1]]$fill),
@@ -1529,11 +1540,12 @@ stopifnot(identical(as.character(subset_build$data[[1]]$fill),
 original_size <- full_build$plot$scales$get_scales("size")
 stopifnot(isTRUE(all.equal(subset_build$data[[1]]$size,
                           original_size$map(figure_data$receptor_pct_percent))))
-message("Verified: all 24 displayed point colours and sizes match the full 19C scale mapping.")
+message("Verified: all 27 displayed point colours and sizes match the full 19C scale mapping.")
 # Add the heading shown above the row labels in the supplied PDF.
 g <- ggplotGrob(panel)
 ax <- g$layout[g$layout$name == "axis-l", , drop = FALSE]
 pn <- g$layout[g$layout$name == "panel", , drop = FALSE]
+if (nrow(ax) != 1L || nrow(pn) != 1L) stop("Cannot locate panel or left axis for LR heading.")
 if (nrow(ax) == 1L && nrow(pn) == 1L) {
   g <- gtable::gtable_add_rows(g, grid::unit(3, "mm"), pos = pn$t - 1L)
   g <- gtable::gtable_add_grob(g,
@@ -1541,7 +1553,7 @@ if (nrow(ax) == 1L && nrow(pn) == 1L) {
                    gp = grid::gpar(fontsize = 8, fontface = "bold")),
     t = pn$t, l = ax$l, r = ax$r, clip = "off", name = "lr_heading")
 }
-output <- file.path(out_dir, "Figure6b.svg")
-ggsave(output, plot = g, device = svglite::svglite, width = 7.3, height = 3.5, units = "in", bg = "white")
+output <- file.path(out_dir, "Figure6B.svg")
+ggsave(output, plot = g, device = svglite::svglite, width = 7.3, height = 3.3, units = "in", bg = "white")
 writeLines(capture.output(sessionInfo()), file.path(out_dir, "sessionInfo_end.txt"))
 message("Saved: ", normalizePath(output))
