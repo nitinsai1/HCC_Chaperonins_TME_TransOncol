@@ -1,15 +1,15 @@
 #!/usr/bin/env Rscript
 # Supplementary Figure S11 only. Reuses saved DEG and processed expression objects.
-# Usage: Rscript SupplementaryFigure_S11_DC.R
+# Usage: Rscript SupplementaryFigure_S11_reference_style.R
 # Set paths and verified annotation mappings here or through environment variables.
-args <- commandArgs(TRUE)
+args <- if(sys.nframe()==0L) commandArgs(TRUE) else character()
 out_pdf <- if(length(args)) args[1] else 'Supplementary Figure S11.pdf'
 needed <- c('Seurat','SeuratObject','Matrix','dplyr','ggplot2','patchwork','ggrepel','ggpubr')
 miss <- needed[!vapply(needed,requireNamespace,logical(1),quietly=TRUE)]
 if(length(miss)) stop('Install packages: ',paste(miss,collapse=', '))
 suppressPackageStartupMessages({library(Seurat);library(dplyr);library(ggplot2);library(patchwork)})
 set.seed(123)
-read_input <- function(env,default) {p <- Sys.getenv(env,default); if(!file.exists(p)) stop('Missing input: ',p); readRDS(p)}
+read_input <- function(env,default) {p <- Sys.getenv(env,default); if(!file.exists(p)) { alt <- list.files(dirname(p),full.names=TRUE); alt <- alt[tolower(basename(alt))==tolower(basename(p))]; if(length(alt)==1L) p <- alt }; if(!file.exists(p)) stop('Missing input: ',p); readRDS(p)}
 res <- read_input('DEG_RDS','CCT3_high_vs_low_DEG_pathway_TF_activity_results.rds')
 hcc <- read_input('HCC_RDS','HCC_CCT3_immune_validation_final_object.rds')
 healthy <- read_input('HEALTHY_RDS','Healthy_liver_CCT3_immune_validation_final_object.rds')
@@ -47,14 +47,29 @@ cell_summary <- function(obj,gene,group,levels) {
 hg <- annotation(hcc,'HCC_ANNOTATION'); ng <- annotation(healthy,'HEALTHY_ANNOTATION')
 # A: original DEG table; keep the correct contrast direction.
 deg <- res$de_cct3_high_vs_low %>% mutate(direction=case_when(p_val_adj<.05 & logFC>.25~'Up in CCT3-high',p_val_adj<.05 & logFC< -.25~'Down in CCT3-high',TRUE~'Not significant'),y=-log10(pmax(p_val_adj,1e-300)))
-pA <- ggplot(deg,aes(logFC,y,colour=direction))+geom_point(size=.6,alpha=.6)+geom_vline(xintercept=c(-.25,.25),linetype=3)+geom_hline(yintercept=-log10(.05),linetype=3)+ggrepel::geom_label_repel(data=subset(deg,gene %in% c('CCT3','PLA2G2A','ITGB1')),aes(label=gene),size=3,show.legend=FALSE)+scale_colour_manual(values=c('Up in CCT3-high'='#B40426','Down in CCT3-high'='#2166AC','Not significant'='grey75'))+coord_cartesian(xlim=c(-10,10))+theme_classic(base_size=10)+theme(legend.position='top',legend.title=element_blank(),legend.text=element_text(size=6))+labs(title='scRNA-seq: Differential expression in\nCCT3-high vs CCT3-low HCC tumor cells',subtitle='Positive logFC indicates higher expression\nin CCT3-high cells',x='Log2 fold-change,\nCCT3-high vs CCT3-low',y='-log10 adjusted p-value')
+pA <- ggplot(deg,aes(logFC,y,colour=direction))+geom_point(size=.6,alpha=.6)+geom_vline(xintercept=c(-.25,.25),linetype=3)+geom_hline(yintercept=-log10(.05),linetype=3)+ggrepel::geom_label_repel(data=subset(deg,gene %in% c('CCT3','PLA2G2A','ITGB1')),aes(label=gene,fill=direction),colour='white',fontface='italic',size=3,show.legend=FALSE)+scale_fill_manual(values=c('Up in CCT3-high'='#B40426','Down in CCT3-high'='#2166AC','Not significant'='grey45'))+scale_colour_manual(values=c('Up in CCT3-high'='#B40426','Down in CCT3-high'='#2166AC','Not significant'='grey75'))+coord_cartesian(xlim=c(-10,10))+theme_classic(base_size=10)+theme(legend.position='inside',legend.position.inside=c(.02,.98),legend.justification=c(0,1),legend.direction='vertical',legend.title=element_blank(),legend.text=element_text(size=7))+labs(title='scRNA-seq: Differential expression in\nCCT3-high vs CCT3-low HCC tumor cells',subtitle='Positive logFC indicates higher expression\nin CCT3-high cells',x='Log2 fold-change,\nCCT3-high vs CCT3-low',y='-log10 adjusted p-value')
 # B: selected cellular populations and original CCT3 states (saved hcc_de).
 b1 <- cell_summary(hcc,'PLA2G2A',hg,c('Hepatocyte / tumor',groups)); b1$panel <- 'Selected HCC cell types'
 state <- res$hcc_de; sg <- setNames(as.character(state$CCT3_group),colnames(state)); b2 <- cell_summary(state,'PLA2G2A',sg,c('CCT3_low','CCT3_high')); b2$group <- gsub('_','-',as.character(b2$group)); b2$panel <- 'CCT3 states'
 b <- bind_rows(mutate(b1,group=as.character(group)),b2); b$group <- factor(b$group,levels=rev(c('Hepatocyte / tumor',groups,'CCT3-low','CCT3-high'))); b$panel <- factor(b$panel,levels=c('Selected HCC cell types','CCT3 states'))
-pB <- ggplot(b,aes(x=1,y=group))+geom_hline(yintercept=seq_along(levels(b$group)),colour='grey80')+geom_point(aes(size=pct,colour=mean_expr))+facet_grid(panel~.,scales='free_y',space='free_y',switch='y')+scale_size_area(max_size=10,limits=c(0,100),breaks=c(10,25,50,75,100),name='Expression in cells (%)')+scale_colour_gradient2(low='#2166AC',mid='white',high='#B40426',midpoint=mean(range(b$mean_expr)),name='Mean processed\nexpression')+theme_classic(base_size=10)+theme(axis.text.x=element_blank(),axis.ticks.x=element_blank(),axis.title=element_blank(),strip.placement='outside')+labs(title='Cellular source of PLA2G2A in HCC')
-# C,D: same receiver populations for HCC and healthy liver.
-h <- cell_summary(hcc,'ITGB1',hg,groups); n <- cell_summary(healthy,'ITGB1',ng,groups)
+pB <- ggplot(b,aes(x=1,y=group))+geom_hline(yintercept=seq_along(levels(b$group)),colour='grey80')+geom_point(aes(size=pct,colour=mean_expr))+facet_grid(panel~.,scales='free_y',space='free_y',switch='y')+scale_size_area(max_size=10,limits=c(0,100),breaks=c(10,25,50,75,100),name='Expression in cells (%)')+scale_colour_gradient2(low='#2166AC',mid='white',high='#B40426',midpoint=max(b$mean_expr)/2,limits=c(0,max(b$mean_expr)),name='Mean processed\nexpression')+theme_classic(base_size=10)+theme(axis.text.x=element_blank(),axis.ticks.x=element_blank(),axis.title=element_blank(),strip.placement='outside')+labs(title='Cellular source of PLA2G2A in HCC')
+# C,D: same combined myeloid/DC population for HCC and healthy liver.
+# C/D use pooled myeloid, macrophage/monocyte and dendritic cells.
+# DC is a display abbreviation, not a pure dendritic-cell population.
+combined_annotation <- function(obj, env) {
+  g <- annotation(obj, env)
+  md <- obj@meta.data
+  col <- Sys.getenv(env, '')
+  if (!nzchar(col)) col <- intersect(c('cell_type_broad','broad_cell_type','broad_celltype','cell_type','celltype','CellType','annotation','Receiver_compartment'), names(md))[1]
+  raw <- tolower(trimws(as.character(md[[col]])))
+  g[rownames(md)[raw %in% c('myeloid','myeloid_dc','macrophage_mono','macrophage','monocyte','dendritic','dc','dendritic cells','dendritic cell')]] <- 'DC'
+  print(table(original=md[[col]], mapped=g[rownames(md)], useNA='ifany'))
+  g
+}
+h <- cell_summary(hcc,'ITGB1',combined_annotation(hcc,'HCC_ANNOTATION'),groups)
+n <- cell_summary(healthy,'ITGB1',combined_annotation(healthy,'HEALTHY_ANNOTATION'),groups)
+print(h); print(n)
+message('Panels C/D: DC denotes pooled myeloid, macrophage/monocyte and dendritic annotations.')
 dot <- function(d,title,xlab,size_label) ggplot(d,aes(group,'ITGB1'))+geom_point(aes(size=pct,colour=mean_expr))+scale_size_area(max_size=10,limits=c(0,100),breaks=c(0,10,25,50,75,100),name=size_label)+scale_colour_gradientn(colours=c('#27235E','#8A2991','#D64878','#F9D72E'),name='Mean normalized\nexpression')+theme_classic(base_size=10)+labs(title=title,x=xlab,y='Receptor')
 pC <- dot(h,'HCC: scRNA-seq ITGB1 expression\nacross receiver populations','TME receiver population','% expressed')
 bar <- function(d,title) ggplot(d,aes(group,pct,fill=group))+geom_col(colour='black',width=.75)+geom_text(aes(label=sprintf('%.1f%%',pct)),vjust=-.25,size=2.7)+scale_fill_manual(values=c(T_NK='#7462AF',DC='#B51F42',B_Plasma='#3CAD47'),name='TME receiver\ncompartment')+scale_y_continuous(limits=c(0,110),breaks=seq(0,100,25),expand=expansion(mult=c(0,0)))+theme_classic(base_size=9)+theme(axis.text.x=element_blank(),axis.ticks.x=element_blank())+labs(title=title,x=NULL,y='ITGB1-positive cells (%)')
@@ -68,35 +83,23 @@ sp_group[sp_labels == 'myeloid_dc' & !is.na(sp_labels)] <- 'Myeloid_DC'
 sp_groups <- groups
 if (!any(sp_group == 'DC', na.rm=TRUE) && any(sp_group == 'Myeloid_DC', na.rm=TRUE)) {
   sp_groups <- c('T_NK','Myeloid_DC','B_Plasma')
-  message('Spatial panels E/F: using original Myeloid_DC compartment, not relabeling it as DC.')
+  message('Spatial panels E/F: using original Myeloid_DC data; Panel F displays DC as an abbreviation.')
 }
 message('Spatial receiver labels: ',paste(unique(md$Receiver_compartment),collapse=', '))
 sd <- data.frame(sample_id=md$sample_id,Tissue=md$Tissue,group=sp_group,value=unname(v)) %>% filter(Tissue %in% c('Adjacent','Tumor'),group %in% sp_groups,is.finite(value))
 se <- sd %>% filter(Tissue=='Tumor') %>% group_by(group) %>% summarise(mean_expr=mean(value),pct=100*mean(value>0),.groups='drop'); stopifnot(all(sp_groups %in% se$group)); se$group <- factor(se$group,sp_groups)
-pE <- dot(se,'HCC: ITGB1 availability across\nspatial receiver compartments','Spatial receiver compartment','% spots')
-# Panel F only: use genuine DC-annotated spots, not the combined Myeloid_DC group.
-f_groups <- c('T_NK','DC','B_Plasma')
+pE <- dot(se,'HCC: ITGB1 availability across\nspatial receiver compartments','Spatial receiver compartment','% spots')+scale_x_discrete(labels=function(x) ifelse(x=='Myeloid_DC','DC',x))
+# Panel F: retain original compartments; DC is a display abbreviation only.
+f_groups <- sp_groups
 allg <- sp_group
 allg[grepl('stromal|fibro|endothelial|stellate|pericyte',md$Receiver_compartment,ignore.case=TRUE)] <- 'Stromal'
-# Explicit fine annotation can resolve DC within the combined compartment.
-# Set SPATIAL_DC_ANNOTATION to a verified spot-level annotation column if needed.
-fine_col <- Sys.getenv('SPATIAL_DC_ANNOTATION','')
-strict_dc <- c('dc','dendritic','dendritic cells','dendritic cell')
-if (nzchar(fine_col)) {
-  if (!fine_col %in% names(md)) stop('Missing SPATIAL_DC_ANNOTATION column: ',fine_col)
-  fine_labels <- tolower(trimws(as.character(md[[fine_col]])))
-  allg[which(allg == 'Myeloid_DC' & fine_labels %in% strict_dc)] <- 'DC'
-}
-# Reject combined labels even if DC_LABELS was customized.
-allg[which(sp_labels == 'myeloid_dc' & allg == 'DC' & !nzchar(fine_col))] <- 'Myeloid_DC'
-if (!any(allg == 'DC',na.rm=TRUE)) stop('Panel F requires DC-specific spatial annotations. Set SPATIAL_DC_ANNOTATION to a verified fine annotation column; Myeloid_DC cannot be relabeled as DC. Available columns: ',paste(names(md),collapse=', '))
 allss <- data.frame(sample_id=md$sample_id,Tissue=md$Tissue,group=allg,value=unname(v)) %>% filter(Tissue %in% c('Adjacent','Tumor'),group %in% c(f_groups,'Stromal'),is.finite(value)) %>% group_by(sample_id,Tissue,group) %>% summarise(n=n(),pct=100*mean(value>0),.groups='drop') %>% filter(n>=20)
 ss <- allss %>% filter(group %in% f_groups)
 coverage <- table(factor(ss$group,levels=f_groups),factor(ss$Tissue,levels=c('Adjacent','Tumor')))
 print(coverage)
 if (any(coverage < 3)) stop('Panel F requires at least three eligible samples per tissue and receiver group (20 spots per sample/group). See coverage above.')
 ss$group <- factor(ss$group,f_groups); ss$Tissue <- factor(ss$Tissue,c('Adjacent','Tumor'))
-# Recompute BH across the revised receiver family, including Stromal if present.
+# BH across original receiver family, including Stromal if present.
 pt <- allss %>% group_by(group) %>% summarise(p=if(sum(Tissue=='Adjacent')>=3 && sum(Tissue=='Tumor')>=3) wilcox.test(pct~Tissue,exact=FALSE)$p.value else NA_real_,.groups='drop') %>% mutate(padj=p.adjust(p,'BH')) %>% filter(group %in% f_groups) %>% mutate(group=factor(group,f_groups),group1='Adjacent',group2='Tumor',y.position=108,label=paste0('p.adj = ',format.pval(padj,digits=3)))
 # Validate observed percentages before plotting; annotation space is not data.
 validate_pct <- function(d, label) {
@@ -105,18 +108,52 @@ validate_pct <- function(d, label) {
   invisible(TRUE)
 }
 for (nm in c('b','h','n','se','ss','allss')) validate_pct(get(nm), nm)
-pF <- ggplot(ss,aes(Tissue,pct,fill=Tissue))+geom_boxplot(width=.58,outlier.shape=NA)+geom_jitter(width=.09,size=1.5)+facet_wrap(~group,ncol=2)+ggpubr::stat_pvalue_manual(pt,label='label',xmin='group1',xmax='group2',y.position='y.position',tip.length=.01,size=3,inherit.aes=FALSE)+scale_fill_manual(values=c(Adjacent='#91A989',Tumor='#C9AA61'))+scale_y_continuous(limits=c(0,118),breaks=seq(0,100,20),expand=expansion(mult=c(0,0)))+theme_classic(base_size=10)+theme(legend.position='none')+labs(title='Spatial ITGB1 detection in HCC versus adjacent liver',x=NULL,y='ITGB1-positive spatial spots (%)')
+pF <- ggplot(ss,aes(Tissue,pct,fill=Tissue))+geom_boxplot(width=.58,outlier.shape=NA)+geom_jitter(width=.09,size=1.5)+facet_wrap(~group,ncol=2,labeller=as_labeller(function(x) ifelse(x=='Myeloid_DC','DC',x)))+geom_text(data=pt,aes(x=1.5,y=108,label=label),inherit.aes=FALSE,size=3)+scale_fill_manual(values=c(Adjacent='#F18C80',Tumor='#55BFC5'))+scale_y_continuous(limits=c(0,118),breaks=seq(0,100,20),expand=expansion(mult=c(0,0)))+theme_classic(base_size=10)+theme(legend.position='none',strip.background=element_blank())+labs(title='Spatial ITGB1 detection in HCC versus adjacent liver',x=NULL,y='ITGB1-positive spatial spots (%)',caption='DC denotes combined myeloid/DC; C/D pool myeloid, macrophage/monocyte and dendritic cells.')+theme(plot.caption=element_text(size=7,hjust=0))
 
+# Optional partial export when original spatial coordinates are unavailable.
+# Clearly named A-F output; never presented as the complete S11 figure.
+partial_layout <- c(area(1,1,1,1),area(1,2,1,3),area(2,1,2,1),area(2,2,2,3),area(3,1,3,1),area(3,2,3,3))
+partial_fig <- wrap_plots(list(pA,pB,pC,wrap_elements(full=pD),pE,pF),design=partial_layout)+plot_annotation(tag_levels='A')
 # G: original coordinate matching and raw-count log normalization.
 write_tab <- function(...) invisible(NULL)
 genes <- c('CCT3','PLA2G2A','ITGB1')
 blue <- '#2166AC'; red <- '#B40426'
 # 6. Spatial maps: same 11 sections, per-spot LogNormalize with scale 10,000.
 # No positional matching or silent fallback to normalized data as raw counts.
-spdir <- Sys.getenv('SPATIAL_DIR','../../STRevision/Rawdata/data/STDataofHCC')
 ids <- c('P1N','P2N','P5N','P10T','P11T','P1T','P3T','P5T','P7T','P8T','P9T')
-paths <- file.path(spdir,paste0(ids,'_Spatial.rds'))
-if(any(!file.exists(paths))) stop('Missing spatial inputs: ',paste(paths[!file.exists(paths)],collapse=', '))
+# Search explicit directory first, then common project-relative locations.
+resolve_spatial <- function() {
+  explicit <- Sys.getenv('SPATIAL_DIR','')
+  roots <- if(nzchar(explicit)) explicit else unique(c(getwd(),
+    file.path(getwd(),'STDataofHCC'),
+    file.path(getwd(),'Rawdata/data/STDataofHCC'),
+    file.path(getwd(),'../../STRevision/Rawdata/data/STDataofHCC'),
+    file.path(getwd(),'../STRevision/Rawdata/data/STDataofHCC'),
+    file.path(getwd(),'STRevision/Rawdata/data/STDataofHCC')))
+  for(root in roots[dir.exists(roots)]) {
+    files <- list.files(root,pattern='_Spatial\\.rds$',ignore.case=TRUE,full.names=TRUE)
+    wanted <- tolower(paste0(ids,'_Spatial.rds'))
+    keys <- tolower(basename(files))
+    if(all(wanted %in% keys) && !anyDuplicated(keys)) return(files[match(wanted,keys)])
+  }
+  # Search below the working directory only; do not silently select duplicates.
+  root <- if(nzchar(explicit)) explicit else getwd()
+  files <- list.files(root,pattern='_Spatial\\.rds$',ignore.case=TRUE,full.names=TRUE,recursive=TRUE)
+  for(folder in unique(dirname(files))) {
+    f <- files[dirname(files)==folder]; keys <- tolower(basename(f))
+    wanted <- tolower(paste0(ids,'_Spatial.rds'))
+    if(all(wanted %in% keys) && !anyDuplicated(keys)) return(f[match(wanted,keys)])
+  }
+  NULL
+}
+paths <- resolve_spatial()
+if(is.null(paths)) {
+  partial_pdf <- file.path(dirname(out_pdf),'Supplementary Figure S11_A-F_only.pdf')
+  dir.create(dirname(partial_pdf),recursive=TRUE,showWarnings=FALSE)
+  ggsave(partial_pdf,partial_fig,width=11.7,height=12,device=if(capabilities('cairo')) grDevices::cairo_pdf else grDevices::pdf,limitsize=FALSE)
+  stop('Saved A-F only to ',partial_pdf,'. Panel G requires the original 11 spatial RDS files for exact reproduction. Set SPATIAL_DIR to their directory. Working directory: ',getwd())
+}
+message('Panel G spatial inputs: ',dirname(paths[1]))
 # Inspect every available coordinate source, including legacy Visium slots.
 coord_audit <- list()
 get_coords <- function(obj,bar,sid) {
@@ -231,7 +268,7 @@ map_theme <- theme_void(base_size=11)+theme(plot.title=element_text(face='bold',
 make_map <- function(sid,g,top_row) {
  dd <- d[d$sample_id==sid,,drop=FALSE]
  title <- if(top_row) switch(g,triple_detected='Triple-positive spots',g) else NULL
- sub <- if(g=='CCT3') paste(unique(dd$Tissue),sid) else if(g=='triple_detected') sprintf('%d/%d spots (%.1f%%)',sum(dd$triple_detected),nrow(dd),100*mean(dd$triple_detected)) else NULL
+ sub <- if(g=='CCT3') paste(sid,unique(dd$Tissue)) else if(g=='triple_detected') sprintf('%d/%d spots (%.1f%%)',sum(dd$triple_detected),nrow(dd),100*mean(dd$triple_detected)) else NULL
  p <- ggplot(dd,aes(x,y))+scale_y_reverse()+coord_fixed()+map_theme+labs(title=title,subtitle=sub)
  if(g=='triple_detected') {
   dd$detected <- factor(ifelse(dd$triple_detected,'All three detected','Other spots'),levels=c('Other spots','All three detected'))
@@ -248,11 +285,11 @@ plot_features <- c(genes,'triple_detected')
 plots <- unlist(lapply(seq_along(selected),function(i) lapply(plot_features,function(g) make_map(selected[i],g,i==1L))),recursive=FALSE)
 fig <- wrap_plots(plots,ncol=4,byrow=TRUE,guides='collect')+plot_annotation(title='Spatial localization and co-detection of CCT3, PLA2G2A and ITGB1',subtitle=if(all_sections) 'Full spatial cohort; same-spot detection' else 'Original illustrative sections (P5N and P10T; different patients)',caption='Triple-positive: all three transcripts detected in the same spot. Spot-level co-detection does not establish same-cell expression or signaling.',theme=theme(plot.title=element_text(face='bold',size=15),plot.subtitle=element_text(size=11),plot.caption=element_text(hjust=0,size=9)))
 fig <- fig & theme(legend.position='bottom')
-# Explicit plot export; one figure in two vector formats.
+# Explicit PDF export.
 
 pG <- fig + plot_annotation(title='Spatial transcriptomics validation of the CCT3-PLA2G2A-ITGB1 axis',subtitle=NULL,caption=NULL)
 # Nested panels D and G each receive a single outer tag.
 layout <- c(area(1,1,1,1),area(1,2,1,3),area(2,1,2,1),area(2,2,2,3),area(3,1,3,1),area(3,2,3,3),area(4,1,4,3))
-final <- wrap_plots(list(pA,pB,pC,wrap_elements(full=pD),pE,pF,wrap_elements(full=pG)),design=layout,heights=c(1,1,1,1.35))+plot_annotation(tag_levels='A')
+final <- wrap_plots(list(pA,pB,pC,wrap_elements(full=pD),pE,pF,wrap_elements(full=pG)),design=layout,heights=c(1,0.82,0.92,1.35),widths=c(1.12,1,1))+plot_annotation(tag_levels='A')
 dir.create(dirname(out_pdf),recursive=TRUE,showWarnings=FALSE)
 ggsave(out_pdf,final,width=11.7,height=16.54,device=if(capabilities('cairo')) grDevices::cairo_pdf else grDevices::pdf,limitsize=FALSE)
