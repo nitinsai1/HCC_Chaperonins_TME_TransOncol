@@ -135,12 +135,22 @@ pA <- pheatmap(rho_mat, cluster_rows = FALSE, cluster_cols = col_clust,
 
 # B. Reconstructed from the reference PDF: count negative global-BH-significant pairs.
 rank_df <- data.frame(Gene = genes, Count = rowSums(rho_mat < 0 & p_adj_mat < 0.05, na.rm = TRUE))
+# Verify that the heatmap significance symbols and ranking use identical tests.
+heatmap_negative_counts <- rowSums(rho_mat < 0 & star_mat != "", na.rm = TRUE)
+stopifnot(all(rank_df$Count == heatmap_negative_counts[rank_df$Gene]))
+print(rank_df, row.names = FALSE)
+cct3_sig <- which(rho_mat["CCT3", ] < 0 & p_adj_mat["CCT3", ] < 0.05)
+message("CCT3 significant negative signatures (global BH): ",
+        paste(colnames(rho_mat)[cct3_sig], collapse = ", "))
 rank_df$Gene <- factor(rank_df$Gene, levels = rank_df$Gene[order(rank_df$Count)])
 pB <- ggplot(rank_df, aes(Count, Gene)) +
   geom_segment(aes(x = 0, xend = Count, yend = Gene), linewidth = 0.45, colour = "grey35") +
   geom_point(aes(colour = Gene == "CCT3"), size = 2.5) +
   scale_colour_manual(values = c(`TRUE` = "#E9B525", `FALSE` = "#5C7B93"), guide = "none") +
-  scale_x_continuous(breaks = seq(0, max(rank_df$Count) + 1, by = 2), expand = expansion(mult = c(0, 0.06))) +
+  geom_text(aes(label = Count), nudge_x = 0.15, hjust = 0, size = 3,
+            show.legend = FALSE) +
+  scale_x_continuous(breaks = seq(0, max(rank_df$Count), by = 1),
+                     expand = expansion(add = c(0, 0.65))) +
   labs(title = "Chaperonins ranked by significant negative\nTME correlations",
        subtitle = "Spearman correlation with global BH-FDR < 0.05",
        x = "Number of significant negative correlations", y = NULL) +
@@ -179,17 +189,18 @@ pC <- scatter_panel(innate_cells, "CCT3 vs Innate immune score", "Innate immune 
 pD <- scatter_panel(adaptive_cells, "CCT3 vs Adaptive immune score", "Adaptive immune score", pal["Adaptive"])
 pE <- scatter_panel(stromal_cells, "CCT3 vs Stromal Score", "Stromal score", pal["Stromal"])
 
-# F. Original grouped-bar block uses BH within CCT3 across selected cell types,
-# distinct from the global BH adjustment in A/B. The original classification
+# F. Use the same global BH adjustment as panels A/B.
+# Retain within-CCT3 BH values separately for diagnostics. The original classification
 # assigns CMP/GMP/MEP to innate here, but not for the innate score in C.
 # For reviewer transparency, show both positive and negative significant associations.
 fdr_cct3 <- p.adjust(p_mat["CCT3", ], method = "BH")
-df_F <- data.frame(Cell = cell_types, rho = as.numeric(rho_mat["CCT3", ]), FDR = as.numeric(fdr_cct3))
+df_F <- data.frame(Cell = cell_types, rho = as.numeric(rho_mat["CCT3", ]), FDR = as.numeric(p_adj_mat["CCT3", ]))
 df_F$Category <- NA_character_
 df_F$Category[df_F$Cell %in% adaptive_cells] <- "Adaptive"
 df_F$Category[df_F$Cell %in% c(innate_cells, "CMP", "GMP", "MEP")] <- "Innate"
 df_F$Category[df_F$Cell %in% stromal_cells] <- "Stromal"
-df_F <- subset(df_F, is.finite(rho) & FDR < 0.05 & TRUE)
+df_F <- subset(df_F, is.finite(rho) & is.finite(FDR) & FDR < 0.05)
+stopifnot(sum(df_F$rho < 0) == rank_df$Count[rank_df$Gene == "CCT3"])
 
 df_F$Category[is.na(df_F$Category)] <- "Other"
 df_F$Category <- factor(df_F$Category, levels = c(names(pal), "Other"))
@@ -200,7 +211,7 @@ pF <- if (!nrow(df_F)) ggplot() + annotate("text", x=0, y=0, label="No significa
   geom_text(aes(label = Significance), hjust = ifelse(df_F$rho < 0, 1.15, -0.15), size = 2.7) +
   coord_flip(clip = "off") + scale_fill_manual(values = c(pal, Other = "grey70")) +
   scale_y_continuous(expand = expansion(mult = c(0.15, 0.15))) +
-  labs(title = "CCT3–TME compartment coupling", subtitle = "Spearman correlation (FDR < 0.05)",
+  labs(title = "CCT3–TME compartment coupling", subtitle = "Spearman correlation (global BH-FDR < 0.05)",
        x = "Cell type", y = "Spearman \u03c1", fill = "Compartment") + theme_pub +
   theme(legend.position = "right",
         legend.background = element_blank(), legend.key.size = grid::unit(0.3, "cm"),
@@ -381,7 +392,7 @@ export_primary_figures <- function(z) {
     geom_text(aes(label=Negative),nudge_x=.4,show.legend=FALSE) +
     facet_wrap(~Model,ncol=2) + scale_colour_manual(values=c(`TRUE`="#E9B525",`FALSE`="#5C7B93"),guide="none") +
     scale_x_continuous(limits=c(0,max(c(1,r$Negative),na.rm=TRUE)+1)) +
-    labs(x="Significant negative associations (global BH-FDR < 0.05)",y=NULL,title="All five chaperonins: covariate sensitivity") + theme_pub
+    labs(x="Significant negative associations (global BH-FDR < 0.05)",y=NULL,title="All five chaperonins: covariate sensitivity", subtitle="Standardized rank-regression; robust inference") + theme_pub
   ggsave(file.path(out_dir,"Supplementary_Figure_F3_2_Adjusted_ranking.svg"),pp,width=10,height=6,device=svglite::svglite)
   invisible(z)
 }
