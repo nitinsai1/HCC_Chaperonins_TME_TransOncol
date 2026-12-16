@@ -1,6 +1,6 @@
 #!/usr/bin/env Rscript
 # Supplementary Figure S12 only. Reuses saved DEG and processed expression objects.
-# Usage: Rscript Code2_SupplementaryFigureS12.R
+# Usage: Rscript SupplementaryFigure_S12_corrected.R
 # Set paths and verified annotation mappings here or through environment variables.
 args <- commandArgs(TRUE)
 out_pdf <- if(length(args)) args[1] else 'SupplementaryFigureS12.pdf'
@@ -57,7 +57,7 @@ pB <- ggplot(b,aes(x=1,y=group))+geom_hline(yintercept=seq_along(levels(b$group)
 h <- cell_summary(hcc,'ITGB1',hg,groups); n <- cell_summary(healthy,'ITGB1',ng,groups)
 dot <- function(d,title,xlab,size_label) ggplot(d,aes(group,'ITGB1'))+geom_point(aes(size=pct,colour=mean_expr))+scale_size_area(max_size=10,limits=c(0,100),breaks=c(0,10,25,50,75,100),name=size_label)+scale_colour_gradientn(colours=c('#27235E','#8A2991','#D64878','#F9D72E'),name='Mean normalized\nexpression')+theme_classic(base_size=10)+labs(title=title,x=xlab,y='Receptor')
 pC <- dot(h,'HCC: scRNA-seq ITGB1 expression\nacross receiver populations','TME receiver population','% expressed')
-bar <- function(d,title) ggplot(d,aes(group,pct,fill=group))+geom_col(colour='black',width=.75)+geom_text(aes(label=sprintf('%.1f%%',pct)),vjust=-.25,size=2.7)+scale_fill_manual(values=c(T_NK='#7462AF',DC='#B51F42',B_Plasma='#3CAD47'),name='TME receiver\ncompartment')+scale_y_continuous(limits=c(0,110),breaks=seq(0,100,25))+theme_classic(base_size=9)+theme(axis.text.x=element_blank(),axis.ticks.x=element_blank())+labs(title=title,x=NULL,y='ITGB1-positive cells (%)')
+bar <- function(d,title) ggplot(d,aes(group,pct,fill=group))+geom_col(colour='black',width=.75)+geom_text(aes(label=sprintf('%.1f%%',pct)),vjust=-.25,size=2.7)+scale_fill_manual(values=c(T_NK='#7462AF',DC='#B51F42',B_Plasma='#3CAD47'),name='TME receiver\ncompartment')+scale_y_continuous(limits=c(0,110),breaks=seq(0,100,25),expand=expansion(mult=c(0,0)))+theme_classic(base_size=9)+theme(axis.text.x=element_blank(),axis.ticks.x=element_blank())+labs(title=title,x=NULL,y='ITGB1-positive cells (%)')
 pD <- (bar(h,'ITGB1 detection across HCC\nTME populations') | bar(n,'ITGB1 detection across healthy-liver\nTME populations'))+plot_layout(guides='collect')
 # E,F: normalized spatial expression, sample-level detection and BH adjustment.
 md <- sp@meta.data; stopifnot(all(c('sample_id','Tissue','Receiver_compartment') %in% names(md)))
@@ -79,7 +79,14 @@ ss <- sd %>% group_by(sample_id,Tissue,group) %>% summarise(n=n(),pct=100*mean(v
 allg <- sp_group; allg[grepl('stromal|fibro|endothelial|stellate|pericyte',md$Receiver_compartment,ignore.case=TRUE)] <- 'Stromal'
 allss <- data.frame(sample_id=md$sample_id,Tissue=md$Tissue,group=allg,value=unname(v)) %>% filter(Tissue %in% c('Adjacent','Tumor'),group %in% c(sp_groups,'Stromal'),is.finite(value)) %>% group_by(sample_id,Tissue,group) %>% summarise(n=n(),pct=100*mean(value>0),.groups='drop') %>% filter(n>=20)
 pt <- allss %>% group_by(group) %>% summarise(p=if(sum(Tissue=='Adjacent')>=3 && sum(Tissue=='Tumor')>=3) wilcox.test(pct~Tissue,exact=FALSE)$p.value else NA_real_,.groups='drop') %>% mutate(padj=p.adjust(p,'BH')) %>% filter(group %in% sp_groups) %>% mutate(group=factor(group,sp_groups),group1='Adjacent',group2='Tumor',y.position=108,label=paste0('p.adj = ',format.pval(padj,digits=3)))
-pF <- ggplot(ss,aes(Tissue,pct,fill=Tissue))+geom_boxplot(width=.58,outlier.shape=NA)+geom_jitter(width=.09,size=1.5)+facet_wrap(~group,ncol=2)+ggpubr::stat_pvalue_manual(pt,label='label',xmin='group1',xmax='group2',y.position='y.position',tip.length=.01,size=3,inherit.aes=FALSE)+scale_fill_manual(values=c(Adjacent='#91A989',Tumor='#C9AA61'))+scale_y_continuous(limits=c(0,120),breaks=seq(0,120,30))+theme_classic(base_size=10)+theme(legend.position='none')+labs(title='Spatial ITGB1 detection in HCC versus adjacent liver',x=NULL,y='ITGB1-positive spatial spots (%)')
+# Validate observed percentages before plotting; annotation space is not data.
+validate_pct <- function(d, label) {
+  if (!nrow(d) || any(!is.finite(d$pct)) || any(d$pct < 0 | d$pct > 100))
+    stop('Invalid or empty percentage data: ', label)
+  invisible(TRUE)
+}
+for (nm in c('b','h','n','se','ss','allss')) validate_pct(get(nm), nm)
+pF <- ggplot(ss,aes(Tissue,pct,fill=Tissue))+geom_boxplot(width=.58,outlier.shape=NA)+geom_jitter(width=.09,size=1.5)+facet_wrap(~group,ncol=2)+ggpubr::stat_pvalue_manual(pt,label='label',xmin='group1',xmax='group2',y.position='y.position',tip.length=.01,size=3,inherit.aes=FALSE)+scale_fill_manual(values=c(Adjacent='#91A989',Tumor='#C9AA61'))+scale_y_continuous(limits=c(0,118),breaks=seq(0,100,20),expand=expansion(mult=c(0,0)))+theme_classic(base_size=10)+theme(legend.position='none')+labs(title='Spatial ITGB1 detection in HCC versus adjacent liver',x=NULL,y='ITGB1-positive spatial spots (%)')
 
 # G: original coordinate matching and raw-count log normalization.
 write_tab <- function(...) invisible(NULL)
