@@ -1,9 +1,9 @@
 #!/usr/bin/env Rscript
-# Supplementary Figure S12 only. Reuses saved DEG and processed expression objects.
-# Usage: Rscript SupplementaryFigure_S12_corrected.R
+# Supplementary Figure S11 only. Reuses saved DEG and processed expression objects.
+# Usage: Rscript SupplementaryFigure_S11_DC.R
 # Set paths and verified annotation mappings here or through environment variables.
 args <- commandArgs(TRUE)
-out_pdf <- if(length(args)) args[1] else 'SupplementaryFigureS12.pdf'
+out_pdf <- if(length(args)) args[1] else 'Supplementary Figure S11.pdf'
 needed <- c('Seurat','SeuratObject','Matrix','dplyr','ggplot2','patchwork','ggrepel','ggpubr')
 miss <- needed[!vapply(needed,requireNamespace,logical(1),quietly=TRUE)]
 if(length(miss)) stop('Install packages: ',paste(miss,collapse=', '))
@@ -74,11 +74,30 @@ message('Spatial receiver labels: ',paste(unique(md$Receiver_compartment),collap
 sd <- data.frame(sample_id=md$sample_id,Tissue=md$Tissue,group=sp_group,value=unname(v)) %>% filter(Tissue %in% c('Adjacent','Tumor'),group %in% sp_groups,is.finite(value))
 se <- sd %>% filter(Tissue=='Tumor') %>% group_by(group) %>% summarise(mean_expr=mean(value),pct=100*mean(value>0),.groups='drop'); stopifnot(all(sp_groups %in% se$group)); se$group <- factor(se$group,sp_groups)
 pE <- dot(se,'HCC: ITGB1 availability across\nspatial receiver compartments','Spatial receiver compartment','% spots')
-ss <- sd %>% group_by(sample_id,Tissue,group) %>% summarise(n=n(),pct=100*mean(value>0),.groups='drop') %>% filter(n>=20); ss$group <- factor(ss$group,sp_groups); ss$Tissue <- factor(ss$Tissue,c('Adjacent','Tumor'))
-# Original spatial script adjusts across its four receiver compartments. Include stromal in testing if present.
-allg <- sp_group; allg[grepl('stromal|fibro|endothelial|stellate|pericyte',md$Receiver_compartment,ignore.case=TRUE)] <- 'Stromal'
-allss <- data.frame(sample_id=md$sample_id,Tissue=md$Tissue,group=allg,value=unname(v)) %>% filter(Tissue %in% c('Adjacent','Tumor'),group %in% c(sp_groups,'Stromal'),is.finite(value)) %>% group_by(sample_id,Tissue,group) %>% summarise(n=n(),pct=100*mean(value>0),.groups='drop') %>% filter(n>=20)
-pt <- allss %>% group_by(group) %>% summarise(p=if(sum(Tissue=='Adjacent')>=3 && sum(Tissue=='Tumor')>=3) wilcox.test(pct~Tissue,exact=FALSE)$p.value else NA_real_,.groups='drop') %>% mutate(padj=p.adjust(p,'BH')) %>% filter(group %in% sp_groups) %>% mutate(group=factor(group,sp_groups),group1='Adjacent',group2='Tumor',y.position=108,label=paste0('p.adj = ',format.pval(padj,digits=3)))
+# Panel F only: use genuine DC-annotated spots, not the combined Myeloid_DC group.
+f_groups <- c('T_NK','DC','B_Plasma')
+allg <- sp_group
+allg[grepl('stromal|fibro|endothelial|stellate|pericyte',md$Receiver_compartment,ignore.case=TRUE)] <- 'Stromal'
+# Explicit fine annotation can resolve DC within the combined compartment.
+# Set SPATIAL_DC_ANNOTATION to a verified spot-level annotation column if needed.
+fine_col <- Sys.getenv('SPATIAL_DC_ANNOTATION','')
+strict_dc <- c('dc','dendritic','dendritic cells','dendritic cell')
+if (nzchar(fine_col)) {
+  if (!fine_col %in% names(md)) stop('Missing SPATIAL_DC_ANNOTATION column: ',fine_col)
+  fine_labels <- tolower(trimws(as.character(md[[fine_col]])))
+  allg[which(allg == 'Myeloid_DC' & fine_labels %in% strict_dc)] <- 'DC'
+}
+# Reject combined labels even if DC_LABELS was customized.
+allg[which(sp_labels == 'myeloid_dc' & allg == 'DC' & !nzchar(fine_col))] <- 'Myeloid_DC'
+if (!any(allg == 'DC',na.rm=TRUE)) stop('Panel F requires DC-specific spatial annotations. Set SPATIAL_DC_ANNOTATION to a verified fine annotation column; Myeloid_DC cannot be relabeled as DC. Available columns: ',paste(names(md),collapse=', '))
+allss <- data.frame(sample_id=md$sample_id,Tissue=md$Tissue,group=allg,value=unname(v)) %>% filter(Tissue %in% c('Adjacent','Tumor'),group %in% c(f_groups,'Stromal'),is.finite(value)) %>% group_by(sample_id,Tissue,group) %>% summarise(n=n(),pct=100*mean(value>0),.groups='drop') %>% filter(n>=20)
+ss <- allss %>% filter(group %in% f_groups)
+coverage <- table(factor(ss$group,levels=f_groups),factor(ss$Tissue,levels=c('Adjacent','Tumor')))
+print(coverage)
+if (any(coverage < 3)) stop('Panel F requires at least three eligible samples per tissue and receiver group (20 spots per sample/group). See coverage above.')
+ss$group <- factor(ss$group,f_groups); ss$Tissue <- factor(ss$Tissue,c('Adjacent','Tumor'))
+# Recompute BH across the revised receiver family, including Stromal if present.
+pt <- allss %>% group_by(group) %>% summarise(p=if(sum(Tissue=='Adjacent')>=3 && sum(Tissue=='Tumor')>=3) wilcox.test(pct~Tissue,exact=FALSE)$p.value else NA_real_,.groups='drop') %>% mutate(padj=p.adjust(p,'BH')) %>% filter(group %in% f_groups) %>% mutate(group=factor(group,f_groups),group1='Adjacent',group2='Tumor',y.position=108,label=paste0('p.adj = ',format.pval(padj,digits=3)))
 # Validate observed percentages before plotting; annotation space is not data.
 validate_pct <- function(d, label) {
   if (!nrow(d) || any(!is.finite(d$pct)) || any(d$pct < 0 | d$pct > 100))
