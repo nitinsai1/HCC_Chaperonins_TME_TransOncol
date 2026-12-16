@@ -254,6 +254,14 @@ if(any(!selected %in% qcsp$sample_id)) stop('Requested section missing.')
 if(any(qcsp$matched_spots[match(selected,qcsp$sample_id)]==0)) stop('No matched coordinates for a requested section; inspect Spatial_coordinate_QC.tsv.')
 write_tab(qcsp[match(selected,qcsp$sample_id),],'Spatial_displayed_sections')
 d <- spots %>% filter(matched,sample_id %in% selected)
+# Report observed counts from the exact spots displayed in Panel G.
+observed <- d %>% group_by(sample_id) %>%
+  summarise(positive=sum(triple_detected), total=n(), .groups='drop') %>%
+  mutate(percent=100*positive/total)
+stopifnot(all(observed$total > 0), all(observed$positive >= 0),
+          all(observed$positive <= observed$total))
+print(observed)
+
 # Same coordinate system and extent for every feature within a section.
 # One common continuous scale across all three genes and all cohort spots.
 features <- genes
@@ -268,7 +276,7 @@ map_theme <- theme_void(base_size=11)+theme(plot.title=element_text(face='bold',
 make_map <- function(sid,g,top_row) {
  dd <- d[d$sample_id==sid,,drop=FALSE]
  title <- if(top_row) switch(g,triple_detected='Triple-positive spots',g) else NULL
- sub <- if(g=='CCT3') paste(sid,unique(dd$Tissue)) else if(g=='triple_detected') sprintf('%d/%d spots (%.1f%%)',sum(dd$triple_detected),nrow(dd),100*mean(dd$triple_detected)) else NULL
+ sub <- if(g=='CCT3') paste(sid,unique(dd$Tissue)) else if(g=='triple_detected') sprintf('%d/%d spots (%.2f%%)',sum(dd$triple_detected),nrow(dd),100*mean(dd$triple_detected)) else NULL
  p <- ggplot(dd,aes(x,y))+scale_y_reverse()+coord_fixed()+map_theme+labs(title=title,subtitle=sub)
  if(g=='triple_detected') {
   dd$detected <- factor(ifelse(dd$triple_detected,'All three detected','Other spots'),levels=c('Other spots','All three detected'))
